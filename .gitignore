@@ -1,0 +1,16 @@
+# ESP-IDF build output
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+
+# Machine-specific paths written by the ESP-IDF extension
+firmware/.vscode/settings.json
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
