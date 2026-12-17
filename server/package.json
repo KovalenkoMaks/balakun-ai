@@ -1,0 +1,25 @@
+{
+  "name": "@balakun/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/main.ts",
+    "dev": "node --watch --env-file-if-exists=.env src/main.ts",
+    "talk": "node --env-file-if-exists=.env tools/talk.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@google/genai": "3.11.1",
+    "ws": "8.23.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/ws": "8.18.2",
+    "typescript": "7.0.2"
+  }
+}

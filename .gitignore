@@ -15,3 +15,6 @@ firmware/main/wifi_secrets.h
 
 # OS
 .DS_Store
+
+# Node
+node_modules/

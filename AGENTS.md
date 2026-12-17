@@ -19,7 +19,8 @@ The plan and current progress are in `docs/ROADMAP.md`. Read it before starting 
 
 ## Architecture
 
-- `firmware/` is the ESP-IDF project. The server will live next to it.
+- `firmware/` is the ESP-IDF project, `server/` is the voice proxy in TypeScript.
+- The messages between them are described in `docs/PROTOCOL.md`. Change the doc, the server and the firmware together.
 - Voice path: ESP32 <-> our proxy server on the Home Assistant machine <-> voice AI API. The ESP32 never calls the AI API directly.
 - Heavy work (AI, memory, prompts) belongs on the server: the C6 has about 450 KB of free RAM and no PSRAM.
 - Without Wi-Fi the toy must still react and play; only AI may be unavailable.
@@ -35,6 +36,16 @@ The plan and current progress are in `docs/ROADMAP.md`. Read it before starting 
 - Add libraries through `idf_component.yml` and commit `dependencies.lock`.
 - Check current ESP-IDF docs for v5.5 before using an API; do not rely on memory.
 - A firmware change is done when it builds without warnings. Say clearly if it was not tested on the board.
+
+## Server
+
+- Node 24 runs the TypeScript files directly, there is no build step. Run from `server/`:
+  - Start: `npm start`
+  - Check: `npm run typecheck && npm test`
+  - Talk without the board: `npm run talk -- phrase.wav reply.wav` (mono 16-bit WAV, 16 or 24 kHz)
+- `VOICE_PROVIDER=echo` sends the user's voice back and needs no key. Use it to test the audio path.
+- Everything specific to one AI stays in its `*-provider.ts` file, so the AI can be replaced without touching the firmware.
+- Settings and keys are in `server/.env`. Never print its values.
 
 ## C code
 
