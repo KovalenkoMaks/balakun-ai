@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "led_strip.h"
+#include "wifi.h"
 
 #define BUTTON_POLL_MS 10
 // Contacts bounce for a few ms, so a new state counts only after it holds this long
@@ -87,6 +88,7 @@ void app_main(void)
 {
     led_strip_handle_t led = create_led();
     init_button();
+    wifi_start();
     ESP_LOGI(TAG, "Ready: hold the BOOT button");
 
     bool pressed = false;

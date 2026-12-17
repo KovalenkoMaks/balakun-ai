@@ -8,6 +8,7 @@ sdkconfig.old
 firmware/.vscode/settings.json
 
 # Secrets
+firmware/main/wifi_secrets.h
 .env
 .env.*
 !.env.example
