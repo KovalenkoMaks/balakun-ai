@@ -1,5 +1,6 @@
 #include <inttypes.h>
 #include <stdbool.h>
+#include <string.h>
 
 #include "board.h"
 #include "driver/gpio.h"
@@ -9,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "led_strip.h"
+#include "voice_client.h"
 #include "wifi.h"
 
 #define BUTTON_POLL_MS 10
@@ -18,19 +20,17 @@
 static const char *TAG = "balakun";
 
 typedef struct {
-    const char *name;
     uint8_t red;
     uint8_t green;
     uint8_t blue;
 } color_t;
 
 // Values are 0-255; 16 is already bright enough up close
-static const color_t COLORS[] = {
-    {"red", 16, 0, 0},
-    {"green", 0, 16, 0},
-    {"blue", 0, 0, 16},
-};
-static const size_t COLOR_COUNT = sizeof(COLORS) / sizeof(COLORS[0]);
+static const color_t COLOR_OFF = {0, 0, 0};
+static const color_t COLOR_RED = {16, 0, 0};
+static const color_t COLOR_GREEN = {0, 16, 0};
+static const color_t COLOR_BLUE = {0, 0, 16};
+static const color_t COLOR_YELLOW = {12, 8, 0};
 
 static led_strip_handle_t create_led(void)
 {
@@ -64,9 +64,9 @@ static bool is_button_down(void)
     return gpio_get_level(BOARD_BUTTON_GPIO) == 0;
 }
 
-static void show_color(led_strip_handle_t led, const color_t *color)
+static void show_color(led_strip_handle_t led, color_t color)
 {
-    esp_err_t err = led_strip_set_pixel(led, 0, color->red, color->green, color->blue);
+    esp_err_t err = led_strip_set_pixel(led, 0, color.red, color.green, color.blue);
     if (err == ESP_OK) {
         err = led_strip_refresh(led);
     }
@@ -75,11 +75,22 @@ static void show_color(led_strip_handle_t led, const color_t *color)
     }
 }
 
-static void turn_off(led_strip_handle_t led)
+static color_t choose_color(voice_state_t state, bool pressed)
 {
-    esp_err_t err = led_strip_clear(led);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "LED clear failed: %s", esp_err_to_name(err));
+    switch (state) {
+    case VOICE_OFFLINE:
+        return pressed ? COLOR_RED : COLOR_OFF;
+    case VOICE_LISTENING:
+        return COLOR_BLUE;
+    case VOICE_WAITING:
+        return COLOR_YELLOW;
+    case VOICE_REPLYING:
+        return COLOR_GREEN;
+    case VOICE_ERROR:
+        return COLOR_RED;
+    case VOICE_IDLE:
+    default:
+        return COLOR_OFF;
     }
 }
 
@@ -89,15 +100,22 @@ void app_main(void)
     led_strip_handle_t led = create_led();
     init_button();
     wifi_start();
+    voice_client_start();
     ESP_LOGI(TAG, "Ready: hold the BOOT button");
 
     bool pressed = false;
     int changing_for_ms = 0;
     int64_t pressed_at_us = 0;
-    size_t color_index = 0;
+    color_t shown = COLOR_OFF;
 
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(BUTTON_POLL_MS));
+
+        const color_t color = choose_color(voice_client_state(), pressed);
+        if (memcmp(&color, &shown, sizeof(color)) != 0) {
+            show_color(led, color);
+            shown = color;
+        }
 
         if (is_button_down() == pressed) {
             changing_for_ms = 0;
@@ -113,14 +131,12 @@ void app_main(void)
         changing_for_ms = 0;
 
         if (pressed) {
-            const color_t *color = &COLORS[color_index];
-            color_index = (color_index + 1) % COLOR_COUNT;
             pressed_at_us = esp_timer_get_time();
-            show_color(led, color);
-            ESP_LOGI(TAG, "Button pressed, LED: %s", color->name);
+            voice_client_press();
+            ESP_LOGI(TAG, "Button pressed");
         } else {
             const int64_t held_ms = (esp_timer_get_time() - pressed_at_us) / 1000;
-            turn_off(led);
+            voice_client_release();
             ESP_LOGI(TAG, "Button released after %" PRId64 " ms", held_ms);
         }
     }

@@ -9,6 +9,7 @@ firmware/.vscode/settings.json
 
 # Secrets
 firmware/main/wifi_secrets.h
+firmware/main/server_secrets.h
 .env
 .env.*
 !.env.example

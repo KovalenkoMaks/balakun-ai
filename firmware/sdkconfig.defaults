@@ -2,3 +2,6 @@ CONFIG_IDF_TARGET="esp32c6"
 
 # 4 MB fits both the DevKitC-1 and the XIAO ESP32-C6
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# One 1.5 MB app instead of 1 MB, until the final partition table with sounds and OTA
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

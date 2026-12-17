@@ -51,12 +51,12 @@ test("echoes a phrase back and answers bad messages with an error", async () => 
   await once(client, "open");
   client.send("not json");
   client.send(JSON.stringify({ type: "start", sampleRate: 16_000 }));
-  client.send(Buffer.alloc(16_000));
+  client.send(Buffer.alloc(32_000));
   client.send(JSON.stringify({ type: "stop" }));
   await finished;
   client.terminate();
 
   assert.deepEqual(types, ["ready", "error", "reply_start", "reply_end"]);
-  // Half a second in at 16 kHz, half a second out at 24 kHz
-  assert.equal(replyBytes, 24_000);
+  // One second in at 16 kHz, one second out at 24 kHz
+  assert.equal(replyBytes, 48_000);
 });

@@ -134,3 +134,11 @@ bool wifi_is_connected(void)
 {
     return atomic_load(&s_connected);
 }
+
+void wifi_set_low_latency(bool enabled)
+{
+    esp_err_t err = esp_wifi_set_ps(enabled ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Power save change failed: %s", esp_err_to_name(err));
+    }
+}

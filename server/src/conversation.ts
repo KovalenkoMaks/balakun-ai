@@ -4,7 +4,7 @@ import type { InputSampleRate, ServerMessage, ToyMessage } from "./protocol.ts";
 import type { VoiceProvider, VoiceSession } from "./provider.ts";
 
 // A shorter press is treated as an accidental tap: it only stops the reply
-const MIN_PHRASE_MS = 300;
+const MIN_PHRASE_MS = 600;
 // Protects from a stuck button
 const MAX_PHRASE_MS = 60_000;
 const REPLY_TIMEOUT_MS = 15_000;

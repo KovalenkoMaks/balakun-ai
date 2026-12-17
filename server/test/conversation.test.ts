@@ -52,9 +52,9 @@ function setup(connect?: () => Promise<void>) {
 
 test("delivers the whole phrase and the whole reply in order", async () => {
   const t = setup();
-  await t.say(500);
+  await t.say(800);
   assert.deepEqual(t.calls, ["start", "end"]);
-  assert.equal(t.state.receivedBytes, phrase(500).length);
+  assert.equal(t.state.receivedBytes, phrase(800).length);
 
   t.state.events?.onAudio(reply(310));
   t.state.events?.onReplyEnd();
@@ -65,14 +65,14 @@ test("delivers the whole phrase and the whole reply in order", async () => {
 
 test("ignores an accidental tap", async () => {
   const t = setup();
-  await t.say(100);
+  await t.say(450);
   assert.deepEqual(t.calls, []);
   assert.deepEqual(t.types(), ["reply_end"]);
 });
 
 test("sends a long reply at playback speed", async () => {
   const t = setup();
-  await t.say(500);
+  await t.say(800);
   t.state.events?.onAudio(reply(5000));
   await sleep(300);
   const sentMs = (t.state.sentBytes / reply(1000).length) * 1000;
@@ -82,7 +82,7 @@ test("sends a long reply at playback speed", async () => {
 
 test("pressing the button cuts the reply off", async () => {
   const t = setup();
-  await t.say(500);
+  await t.say(800);
   t.state.events?.onAudio(reply(5000));
   await sleep(30);
   t.conversation.handleMessage({ type: "start", sampleRate: RATE });
@@ -95,11 +95,11 @@ test("pressing the button cuts the reply off", async () => {
 
 test("keeps audio that arrives while the AI is still connecting", async () => {
   const t = setup(() => sleep(50));
-  await t.say(500);
+  await t.say(800);
   assert.deepEqual(t.calls, []);
   await sleep(80);
   assert.deepEqual(t.calls, ["start", "end"]);
-  assert.equal(t.state.receivedBytes, phrase(500).length);
+  assert.equal(t.state.receivedBytes, phrase(800).length);
   t.conversation.dispose();
 });
 
@@ -110,11 +110,11 @@ test("reports a failed connection once and recovers on the next press", async ()
       throw new Error("offline");
     }
   });
-  await t.say(500);
+  await t.say(800);
   assert.deepEqual(t.types(), ["error"]);
 
   shouldFail = false;
-  await t.say(500);
+  await t.say(800);
   assert.equal(t.state.connections, 2);
   assert.deepEqual(t.calls, ["start", "end"]);
   t.conversation.dispose();
