@@ -32,19 +32,30 @@ static const color_t COLOR_GREEN = {0, 16, 0};
 static const color_t COLOR_BLUE = {0, 0, 16};
 static const color_t COLOR_YELLOW = {12, 8, 0};
 
-static led_strip_handle_t create_led(void)
+// The heart LED shines through a light guide, so it gets the same colors scaled up.
+// 16 * 6 = 96 of 255, about a third of the current the LED can take.
+#define HEART_LED_BRIGHTNESS_SCALE 6
+
+static led_strip_handle_t create_led(int gpio)
 {
     led_strip_handle_t led = NULL;
     const led_strip_config_t strip_config = {
-        .strip_gpio_num = BOARD_LED_GPIO,
+        .strip_gpio_num = gpio,
         .max_leds = 1,
     };
     const led_strip_rmt_config_t rmt_config = {
         .resolution_hz = 10 * 1000 * 1000,
     };
 
-    ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_config, &rmt_config, &led));
-    ESP_ERROR_CHECK(led_strip_clear(led));
+    esp_err_t err = led_strip_new_rmt_device(&strip_config, &rmt_config, &led);
+    if (err == ESP_OK) {
+        err = led_strip_clear(led);
+    }
+    if (err != ESP_OK) {
+        // The toy still works without this LED, it just shows nothing
+        ESP_LOGE(TAG, "LED on GPIO %d failed: %s", gpio, esp_err_to_name(err));
+        return NULL;
+    }
     return led;
 }
 
@@ -64,9 +75,12 @@ static bool is_button_down(void)
     return gpio_get_level(BOARD_TALK_BUTTON_GPIO) == 0 || gpio_get_level(BOARD_BOOT_BUTTON_GPIO) == 0;
 }
 
-static void show_color(led_strip_handle_t led, color_t color)
+static void show_color(led_strip_handle_t led, color_t color, uint32_t scale)
 {
-    esp_err_t err = led_strip_set_pixel(led, 0, color.red, color.green, color.blue);
+    if (led == NULL) {
+        return;
+    }
+    esp_err_t err = led_strip_set_pixel(led, 0, color.red * scale, color.green * scale, color.blue * scale);
     if (err == ESP_OK) {
         err = led_strip_refresh(led);
     }
@@ -97,7 +111,8 @@ static color_t choose_color(voice_state_t state, bool pressed)
 // Entry point of the firmware, like main() in a regular program
 void app_main(void)
 {
-    led_strip_handle_t led = create_led();
+    led_strip_handle_t board_led = create_led(BOARD_LED_GPIO);
+    led_strip_handle_t heart_led = create_led(BOARD_HEART_LED_GPIO);
     init_button();
     wifi_start();
     voice_client_start();
@@ -113,7 +128,8 @@ void app_main(void)
 
         const color_t color = choose_color(voice_client_state(), pressed);
         if (memcmp(&color, &shown, sizeof(color)) != 0) {
-            show_color(led, color);
+            show_color(board_led, color, 1);
+            show_color(heart_led, color, HEART_LED_BRIGHTNESS_SCALE);
             shown = color;
         }
 

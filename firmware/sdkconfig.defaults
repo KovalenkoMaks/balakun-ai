@@ -8,3 +8,7 @@ CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 
 # mDNS finds the server by name; its debug console is not needed
 # CONFIG_MDNS_ENABLE_CONSOLE_CLI is not set
+
+# GPIO16 (UART0 TX) drives the heart LED, so the log goes over USB only
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

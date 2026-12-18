@@ -5,6 +5,10 @@
 // Built-in WS2812 RGB LED
 #define BOARD_LED_GPIO 8
 
+// WS2812B LED behind the heart light guide, DIN wire. This is the TX pin (D6 on the XIAO),
+// so the console runs over USB only (see sdkconfig.defaults).
+#define BOARD_HEART_LED_GPIO 16
+
 // Talk button (the paw or the heart), wired between the pin and GND: reads 0 while pressed.
 // GPIO0-7 can wake the C6 from deep sleep, this is D2 on the XIAO ESP32-C6.
 #define BOARD_TALK_BUTTON_GPIO 2
