@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "audio.h"
@@ -15,6 +16,7 @@
 #include "freertos/queue.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
+#include "mdns.h"
 #include "server_secrets.h"
 #include "wifi.h"
 
@@ -30,6 +32,12 @@
 #define PLAY_WAIT_MS 20
 
 #define WIFI_POLL_MS 200
+#define RESOLVE_TIMEOUT_MS 2000
+#define RESOLVE_RETRY_MS 3000
+// After this long without the server, look its address up again: it may have changed
+#define RELOOKUP_AFTER_MS 15000
+#define COMMAND_WAIT_MS 1000
+#define URI_MAX_LENGTH 64
 #define RECONNECT_DELAY_MS 3000
 #define NETWORK_TIMEOUT_MS 5000
 #define SEND_TIMEOUT_MS 1000
@@ -257,28 +265,68 @@ static void send_phrase(void)
     }
 }
 
-static void voice_task(void *arg)
+// Finds the server by its mDNS name, so its IP address may change
+static void resolve_server(char *uri, size_t size)
 {
-    while (!wifi_is_connected()) {
-        vTaskDelay(pdMS_TO_TICKS(WIFI_POLL_MS));
+    while (true) {
+        esp_ip4_addr_t address = {0};
+        const esp_err_t err = mdns_query_a(SERVER_HOST, RESOLVE_TIMEOUT_MS, &address);
+        if (err == ESP_OK) {
+            snprintf(uri, size, "ws://" IPSTR ":%d/toy", IP2STR(&address), SERVER_PORT);
+            ESP_LOGI(TAG, "Server %s.local is at %s", SERVER_HOST, uri);
+            return;
+        }
+        ESP_LOGW(TAG, "Server %s.local not found (%s), retry in %d ms", SERVER_HOST, esp_err_to_name(err),
+                 RESOLVE_RETRY_MS);
+        vTaskDelay(pdMS_TO_TICKS(RESOLVE_RETRY_MS));
     }
+}
 
-    esp_err_t err = esp_websocket_client_start(s_client);
+static void connect_client(const char *uri)
+{
+    esp_err_t err = esp_websocket_client_set_uri(s_client, uri);
+    if (err == ESP_OK) {
+        err = esp_websocket_client_start(s_client);
+    }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Client failed to start: %s", esp_err_to_name(err));
     }
+}
 
+static void voice_task(void *arg)
+{
+    static char uri[URI_MAX_LENGTH];
+
+    while (!wifi_is_connected()) {
+        vTaskDelay(pdMS_TO_TICKS(WIFI_POLL_MS));
+    }
+    ESP_ERROR_CHECK(mdns_init());
+    resolve_server(uri, sizeof(uri));
+    connect_client(uri);
+
+    uint32_t online_at_ms = now_ms();
     while (true) {
         command_t command;
-        if (xQueueReceive(s_commands, &command, portMAX_DELAY) == pdTRUE && command == COMMAND_PRESS) {
+        if (xQueueReceive(s_commands, &command, pdMS_TO_TICKS(COMMAND_WAIT_MS)) == pdTRUE &&
+            command == COMMAND_PRESS) {
             send_phrase();
+        }
+
+        if (atomic_load(&s_state) != VOICE_OFFLINE || !wifi_is_connected()) {
+            online_at_ms = now_ms();
+        } else if (now_ms() - online_at_ms >= RELOOKUP_AFTER_MS) {
+            ESP_LOGW(TAG, "Server unreachable, looking it up again");
+            esp_websocket_client_stop(s_client);
+            resolve_server(uri, sizeof(uri));
+            connect_client(uri);
+            online_at_ms = now_ms();
         }
     }
 }
 
 void voice_client_start(void)
 {
-    if (strlen(SERVER_URI) == 0) {
+    if (strlen(SERVER_HOST) == 0 || strlen(SERVER_DEVICE_TOKEN) == 0) {
         ESP_LOGW(TAG, "No server set: fill in main/server_secrets.h");
         return;
     }
@@ -290,7 +338,8 @@ void voice_client_start(void)
     }
 
     const esp_websocket_client_config_t config = {
-        .uri = SERVER_URI,
+        // The real address comes from mDNS once Wi-Fi is up
+        .uri = "ws://0.0.0.0/toy",
         .headers = "Authorization: Bearer " SERVER_DEVICE_TOKEN "\r\n",
         .buffer_size = RX_BUFFER_BYTES,
         .task_stack = CLIENT_STACK_BYTES,

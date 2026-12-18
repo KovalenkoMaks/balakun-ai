@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 export type ProviderName = "echo" | "gemini";
 
@@ -11,6 +11,33 @@ export interface Config {
   port: number;
   logTranscripts: boolean;
   systemPrompt: string;
+}
+
+// Home Assistant writes the settings from its UI here when the server runs as an app
+export const APP_OPTIONS_PATH = "/data/options.json";
+
+interface AppOptions {
+  gemini_api_key?: string;
+  device_token?: string;
+  gemini_model?: string;
+  gemini_voice?: string;
+  log_transcripts?: boolean;
+}
+
+/** Turns the Home Assistant app settings into the same variables as server/.env */
+export function readAppOptions(path: string = APP_OPTIONS_PATH): NodeJS.ProcessEnv {
+  if (!existsSync(path)) {
+    return {};
+  }
+  const options = JSON.parse(readFileSync(path, "utf8")) as AppOptions;
+  return {
+    VOICE_PROVIDER: "gemini",
+    GEMINI_API_KEY: options.gemini_api_key ?? "",
+    DEVICE_TOKEN: options.device_token ?? "",
+    GEMINI_MODEL: options.gemini_model ?? "",
+    GEMINI_VOICE: options.gemini_voice ?? "",
+    LOG_TRANSCRIPTS: String(options.log_transcripts ?? false),
+  };
 }
 
 function readProvider(value: string): ProviderName {

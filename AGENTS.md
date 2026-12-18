@@ -43,6 +43,7 @@ The plan and current progress are in `docs/ROADMAP.md`. Read it before starting 
   - Start: `npm start`
   - Check: `npm run typecheck && npm test`
   - Talk without the board: `npm run talk -- phrase.wav reply.wav` (mono 16-bit WAV, 16 or 24 kHz)
+- On the Raspberry Pi the server runs as a Home Assistant app: `config.yaml` and `Dockerfile` in `server/`, steps in `docs/HOME_ASSISTANT.md`. Keep the version in both files equal.
 - `VOICE_PROVIDER=echo` sends the user's voice back and needs no key. Use it to test the audio path.
 - Everything specific to one AI stays in its `*-provider.ts` file, so the AI can be replaced without touching the firmware.
 - Settings and keys are in `server/.env`. Never print its values.

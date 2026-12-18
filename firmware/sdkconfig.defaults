@@ -5,3 +5,6 @@ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 
 # One 1.5 MB app instead of 1 MB, until the final partition table with sounds and OTA
 CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# mDNS finds the server by name; its debug console is not needed
+# CONFIG_MDNS_ENABLE_CONSOLE_CLI is not set

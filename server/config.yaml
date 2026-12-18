@@ -1,0 +1,27 @@
+# Home Assistant app (add-on) settings. Docs: docs/HOME_ASSISTANT.md
+name: Balakun
+description: Voice server for the Balakun toy, connects it to Gemini Live
+version: "0.1.0"
+slug: balakun
+init: false
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+ports:
+  8787/tcp: 8787
+ports_description:
+  8787/tcp: Toy connection
+options:
+  gemini_api_key: ""
+  device_token: ""
+  gemini_model: gemini-3.8-live
+  gemini_voice: Zephyr
+  log_transcripts: true
+schema:
+  gemini_api_key: password
+  device_token: password
+  gemini_model: str
+  gemini_voice: str
+  log_transcripts: bool

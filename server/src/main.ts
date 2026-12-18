@@ -1,4 +1,4 @@
-import { loadConfig, type Config } from "./config.ts";
+import { loadConfig, readAppOptions, type Config } from "./config.ts";
 import { createEchoProvider } from "./echo-provider.ts";
 import { createGeminiProvider } from "./gemini-provider.ts";
 import type { VoiceProvider } from "./provider.ts";
@@ -23,7 +23,7 @@ function log(text: string): void {
 }
 
 try {
-  const config = loadConfig();
+  const config = loadConfig({ ...process.env, ...readAppOptions() });
   const provider = createProvider(config);
   const server = createToyServer({
     provider,
