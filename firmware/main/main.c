@@ -10,12 +10,16 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "led_strip.h"
+#include "speaker.h"
+#include "test_phrase.h"
 #include "voice_client.h"
 #include "wifi.h"
 
 #define BUTTON_POLL_MS 10
 // Contacts bounce for a few ms, so a new state counts only after it holds this long
 #define BUTTON_DEBOUNCE_MS 30
+// The speaker's power rating is unknown: start quiet and raise step by step
+#define SPEAKER_VOLUME_PERCENT 100
 
 static const char *TAG = "balakun";
 
@@ -94,11 +98,26 @@ static color_t choose_color(voice_state_t state, bool pressed)
     }
 }
 
+// Checks the amplifier and the speaker once at startup
+static void play_test_phrase(void)
+{
+    esp_err_t err = speaker_init();
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Playing the test phrase at %d%% volume", SPEAKER_VOLUME_PERCENT);
+        const size_t count = (size_t)(test_phrase_end - test_phrase_start) / sizeof(int16_t);
+        err = speaker_play((const int16_t *)test_phrase_start, count, SPEAKER_VOLUME_PERCENT);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Speaker failed: %s", esp_err_to_name(err));
+    }
+}
+
 // Entry point of the firmware, like main() in a regular program
 void app_main(void)
 {
     led_strip_handle_t led = create_led();
     init_button();
+    play_test_phrase();
     wifi_start();
     voice_client_start();
     ESP_LOGI(TAG, "Ready: hold the BOOT button");

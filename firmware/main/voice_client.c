@@ -14,6 +14,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "server_secrets.h"
+#include "test_phrase.h"
 #include "wifi.h"
 
 #define SAMPLE_RATE_HZ 24000
@@ -47,10 +48,6 @@ typedef struct {
     // Below zero means the speaker would have gone silent.
     int32_t min_reserve_ms;
 } reply_stats_t;
-
-// Stands in for the microphone until it arrives
-extern const uint8_t test_phrase_start[] asm("_binary_test_phrase_24k_pcm_start");
-extern const uint8_t test_phrase_end[] asm("_binary_test_phrase_24k_pcm_end");
 
 static esp_websocket_client_handle_t s_client = NULL;
 static QueueHandle_t s_commands = NULL;
