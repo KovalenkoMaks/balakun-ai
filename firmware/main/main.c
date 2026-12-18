@@ -51,7 +51,7 @@ static led_strip_handle_t create_led(void)
 static void init_button(void)
 {
     const gpio_config_t config = {
-        .pin_bit_mask = 1ULL << BOARD_BUTTON_GPIO,
+        .pin_bit_mask = (1ULL << BOARD_TALK_BUTTON_GPIO) | (1ULL << BOARD_BOOT_BUTTON_GPIO),
         .mode = GPIO_MODE_INPUT,
         // Keeps the pin at 1 until the button connects it to ground
         .pull_up_en = GPIO_PULLUP_ENABLE,
@@ -61,7 +61,7 @@ static void init_button(void)
 
 static bool is_button_down(void)
 {
-    return gpio_get_level(BOARD_BUTTON_GPIO) == 0;
+    return gpio_get_level(BOARD_TALK_BUTTON_GPIO) == 0 || gpio_get_level(BOARD_BOOT_BUTTON_GPIO) == 0;
 }
 
 static void show_color(led_strip_handle_t led, color_t color)
@@ -101,7 +101,7 @@ void app_main(void)
     init_button();
     wifi_start();
     voice_client_start();
-    ESP_LOGI(TAG, "Ready: hold the BOOT button");
+    ESP_LOGI(TAG, "Ready: hold the talk button or BOOT");
 
     bool pressed = false;
     int changing_for_ms = 0;
