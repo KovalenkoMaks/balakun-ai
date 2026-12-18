@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "audio.h"
 #include "cJSON.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -12,15 +13,21 @@
 #include "esp_websocket_client.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "server_secrets.h"
-#include "test_phrase.h"
 #include "wifi.h"
 
-#define SAMPLE_RATE_HZ 24000
-#define BYTES_PER_MS (SAMPLE_RATE_HZ / 1000 * 2)
+#define BYTES_PER_MS (AUDIO_SAMPLE_RATE_HZ / 1000 * 2)
 #define CHUNK_MS 40
-#define CHUNK_BYTES (CHUNK_MS * BYTES_PER_MS)
+#define CHUNK_SAMPLES (CHUNK_MS * AUDIO_SAMPLE_RATE_HZ / 1000)
+
+// Holds the reply between the network and the speaker. The server stays at most 500 ms ahead.
+#define REPLY_BUFFER_MS 1000
+// Wait for this much of the reply before playing, so a late packet does not cut the sound
+#define PREBUFFER_MS 200
+#define PLAY_VOLUME_PERCENT 100
+#define PLAY_WAIT_MS 20
 
 #define WIFI_POLL_MS 200
 #define RECONNECT_DELAY_MS 3000
@@ -44,15 +51,19 @@ typedef enum {
 typedef struct {
     uint32_t started_at_ms;
     uint32_t bytes;
-    // Received sound minus the sound a speaker would have played by now.
-    // Below zero means the speaker would have gone silent.
-    int32_t min_reserve_ms;
+    uint32_t dropped_bytes;
 } reply_stats_t;
 
 static esp_websocket_client_handle_t s_client = NULL;
 static QueueHandle_t s_commands = NULL;
+static StreamBufferHandle_t s_reply_audio = NULL;
+static TaskHandle_t s_player = NULL;
 static _Atomic voice_state_t s_state = VOICE_OFFLINE;
 static _Atomic uint32_t s_released_at_ms = 0;
+// The server has sent the whole reply; the speaker may still be playing it
+static atomic_bool s_reply_ended = false;
+// Changes when a reply starts or is interrupted, so the player drops an old one
+static _Atomic uint32_t s_reply_id = 0;
 static reply_stats_t s_reply;
 
 static uint32_t now_ms(void)
@@ -64,16 +75,6 @@ static void finish_conversation(voice_state_t state)
 {
     atomic_store(&s_state, state);
     wifi_set_low_latency(false);
-}
-
-static void log_reply(void)
-{
-    if (s_reply.bytes == 0) {
-        ESP_LOGI(TAG, "Reply ended without sound");
-        return;
-    }
-    ESP_LOGI(TAG, "Reply ended: %" PRIu32 " ms of sound, smallest reserve %" PRId32 " ms, free RAM %" PRIu32,
-             s_reply.bytes / BYTES_PER_MS, s_reply.min_reserve_ms, esp_get_free_heap_size());
 }
 
 static void handle_message(const char *text, int length)
@@ -90,42 +91,43 @@ static void handle_message(const char *text, int length)
     } else if (strcmp(type, "error") == 0) {
         const char *code = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(message, "code"));
         ESP_LOGW(TAG, "Server error: %s", code != NULL ? code : "unknown");
+        atomic_fetch_add(&s_reply_id, 1);
         finish_conversation(VOICE_ERROR);
     } else if (state == VOICE_LISTENING) {
         // Leftovers of the reply that this press has interrupted
         ESP_LOGD(TAG, "Ignored %s", type);
     } else if (strcmp(type, "reply_start") == 0) {
         s_reply = (reply_stats_t){0};
+        atomic_store(&s_reply_ended, false);
+        atomic_fetch_add(&s_reply_id, 1);
         atomic_store(&s_state, VOICE_REPLYING);
+        xTaskNotifyGive(s_player);
     } else if (strcmp(type, "reply_end") == 0) {
         if (state == VOICE_WAITING) {
-            s_reply = (reply_stats_t){0};
+            ESP_LOGI(TAG, "Reply ended without sound");
+            finish_conversation(VOICE_IDLE);
+        } else if (state == VOICE_REPLYING) {
+            ESP_LOGI(TAG, "Reply received: %" PRIu32 " ms of sound, %" PRIu32 " ms dropped",
+                     s_reply.bytes / BYTES_PER_MS, s_reply.dropped_bytes / BYTES_PER_MS);
+            atomic_store(&s_reply_ended, true);
         }
-        log_reply();
-        finish_conversation(VOICE_IDLE);
     }
     cJSON_Delete(message);
 }
 
-static void handle_audio(int length)
+static void handle_audio(const char *data, int length)
 {
     if (atomic_load(&s_state) != VOICE_REPLYING) {
         return;
     }
-
-    const uint32_t now = now_ms();
     if (s_reply.bytes == 0) {
-        s_reply.started_at_ms = now;
-        s_reply.min_reserve_ms = INT32_MAX;
-        ESP_LOGI(TAG, "First sound %" PRIu32 " ms after release", now - atomic_load(&s_released_at_ms));
-    } else {
-        const int32_t received_ms = (int32_t)(s_reply.bytes / BYTES_PER_MS);
-        const int32_t reserve_ms = received_ms - (int32_t)(now - s_reply.started_at_ms);
-        if (reserve_ms < s_reply.min_reserve_ms) {
-            s_reply.min_reserve_ms = reserve_ms;
-        }
+        s_reply.started_at_ms = now_ms();
+        ESP_LOGI(TAG, "First sound %" PRIu32 " ms after release", s_reply.started_at_ms - atomic_load(&s_released_at_ms));
     }
-    s_reply.bytes += (uint32_t)length;
+    // Never waits: the WebSocket task must keep reading the network
+    const size_t sent = xStreamBufferSend(s_reply_audio, data, (size_t)length, 0);
+    s_reply.bytes += (uint32_t)sent;
+    s_reply.dropped_bytes += (uint32_t)((size_t)length - sent);
 }
 
 static void on_websocket_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -137,12 +139,13 @@ static void on_websocket_event(void *arg, esp_event_base_t base, int32_t id, voi
     case WEBSOCKET_EVENT_CLOSED:
         if (atomic_load(&s_state) != VOICE_OFFLINE) {
             ESP_LOGW(TAG, "Server connection lost");
+            atomic_fetch_add(&s_reply_id, 1);
             finish_conversation(VOICE_OFFLINE);
         }
         break;
     case WEBSOCKET_EVENT_DATA:
         if (event->op_code == WS_TRANSPORT_OPCODES_BINARY) {
-            handle_audio(event->data_len);
+            handle_audio(event->data_ptr, event->data_len);
         } else if (event->op_code == WS_TRANSPORT_OPCODES_TEXT && event->data_len == event->payload_len) {
             handle_message(event->data_ptr, event->data_len);
         }
@@ -152,25 +155,68 @@ static void on_websocket_event(void *arg, esp_event_base_t base, int32_t id, voi
     }
 }
 
+static bool is_current_reply(uint32_t reply_id)
+{
+    return atomic_load(&s_reply_id) == reply_id && atomic_load(&s_state) == VOICE_REPLYING;
+}
+
+static void play_reply(uint32_t reply_id)
+{
+    static int16_t chunk[CHUNK_SAMPLES];
+    const size_t prebuffer_bytes = PREBUFFER_MS * BYTES_PER_MS;
+
+    while (is_current_reply(reply_id) && !atomic_load(&s_reply_ended) &&
+           xStreamBufferBytesAvailable(s_reply_audio) < prebuffer_bytes) {
+        vTaskDelay(pdMS_TO_TICKS(PLAY_WAIT_MS));
+    }
+
+    while (is_current_reply(reply_id)) {
+        const size_t bytes = xStreamBufferReceive(s_reply_audio, chunk, sizeof(chunk), pdMS_TO_TICKS(PLAY_WAIT_MS));
+        if (bytes > 0) {
+            const esp_err_t err = audio_play(chunk, bytes / sizeof(int16_t), PLAY_VOLUME_PERCENT);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Playback failed: %s", esp_err_to_name(err));
+            }
+        } else if (atomic_load(&s_reply_ended)) {
+            ESP_LOGI(TAG, "Reply played, free RAM %" PRIu32, esp_get_free_heap_size());
+            voice_state_t expected = VOICE_REPLYING;
+            if (atomic_compare_exchange_strong(&s_state, &expected, VOICE_IDLE)) {
+                wifi_set_low_latency(false);
+            }
+            return;
+        }
+    }
+}
+
+static void player_task(void *arg)
+{
+    while (true) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        play_reply(atomic_load(&s_reply_id));
+        // Nobody waits on the buffer now, so it can be emptied for the next reply
+        xStreamBufferReset(s_reply_audio);
+    }
+}
+
 static bool send_text(const char *text)
 {
     return esp_websocket_client_send_text(s_client, text, strlen(text), pdMS_TO_TICKS(SEND_TIMEOUT_MS)) >= 0;
 }
 
-static bool send_next_chunk(size_t *position)
+static bool send_mic_chunk(void)
 {
-    // Silence follows when the button is held longer than the phrase
-    static const uint8_t SILENCE[CHUNK_BYTES] = {0};
-    const size_t left = (size_t)(test_phrase_end - test_phrase_start) - *position;
-    const uint8_t *chunk = SILENCE;
-    size_t size = CHUNK_BYTES;
-
-    if (left > 0) {
-        chunk = test_phrase_start + *position;
-        size = left < CHUNK_BYTES ? left : CHUNK_BYTES;
-        *position += size;
+    static int16_t chunk[CHUNK_SAMPLES];
+    size_t count = 0;
+    while (count < CHUNK_SAMPLES) {
+        size_t read = 0;
+        if (audio_record(chunk + count, CHUNK_SAMPLES - count, &read) != ESP_OK) {
+            ESP_LOGW(TAG, "Microphone read failed");
+            return false;
+        }
+        count += read;
     }
-    return esp_websocket_client_send_bin(s_client, (const char *)chunk, size, pdMS_TO_TICKS(SEND_TIMEOUT_MS)) >= 0;
+    return esp_websocket_client_send_bin(s_client, (const char *)chunk, sizeof(chunk), pdMS_TO_TICKS(SEND_TIMEOUT_MS)) >=
+           0;
 }
 
 static bool is_released(void)
@@ -187,15 +233,15 @@ static void send_phrase(void)
         return;
     }
 
+    // A press while the toy talks cuts the reply off
+    atomic_fetch_add(&s_reply_id, 1);
     atomic_store(&s_state, VOICE_LISTENING);
     wifi_set_low_latency(true);
 
+    // The microphone sets the pace: each chunk takes 40 ms to record
     bool sent = send_text("{\"type\":\"start\",\"sampleRate\":24000}");
-    size_t position = 0;
-    TickType_t wake_at = xTaskGetTickCount();
     while (sent && !is_released()) {
-        sent = send_next_chunk(&position);
-        vTaskDelayUntil(&wake_at, pdMS_TO_TICKS(CHUNK_MS));
+        sent = send_mic_chunk();
     }
 
     if (sent) {
@@ -237,6 +283,12 @@ void voice_client_start(void)
         return;
     }
 
+    esp_err_t err = audio_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Sound is unavailable: %s", esp_err_to_name(err));
+        return;
+    }
+
     const esp_websocket_client_config_t config = {
         .uri = SERVER_URI,
         .headers = "Authorization: Bearer " SERVER_DEVICE_TOKEN "\r\n",
@@ -252,8 +304,13 @@ void voice_client_start(void)
     ESP_ERROR_CHECK(esp_websocket_register_events(s_client, WEBSOCKET_EVENT_ANY, on_websocket_event, NULL));
 
     s_commands = xQueueCreate(COMMAND_QUEUE_LENGTH, sizeof(command_t));
-    ESP_ERROR_CHECK(s_commands == NULL ? ESP_ERR_NO_MEM : ESP_OK);
-    const BaseType_t created = xTaskCreate(voice_task, "voice", TASK_STACK_BYTES, NULL, TASK_PRIORITY, NULL);
+    s_reply_audio = xStreamBufferCreate(REPLY_BUFFER_MS * BYTES_PER_MS, 1);
+    ESP_ERROR_CHECK(s_commands == NULL || s_reply_audio == NULL ? ESP_ERR_NO_MEM : ESP_OK);
+
+    BaseType_t created = xTaskCreate(player_task, "player", TASK_STACK_BYTES, NULL, TASK_PRIORITY, &s_player);
+    if (created == pdPASS) {
+        created = xTaskCreate(voice_task, "voice", TASK_STACK_BYTES, NULL, TASK_PRIORITY, NULL);
+    }
     ESP_ERROR_CHECK(created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }
 

@@ -1,4 +1,5 @@
 import { OUTPUT_SAMPLE_RATE, pcmDurationMs } from "./audio.ts";
+import { Compressor } from "./loudness.ts";
 import { Pacer } from "./pacer.ts";
 import type { InputSampleRate, ServerMessage, ToyMessage } from "./protocol.ts";
 import type { VoiceProvider, VoiceSession } from "./provider.ts";
@@ -27,6 +28,7 @@ export interface ConversationOptions {
 export class Conversation {
   readonly #options: ConversationOptions;
   readonly #pacer: Pacer;
+  readonly #compressor = new Compressor(OUTPUT_SAMPLE_RATE);
   #session: Promise<VoiceSession> | undefined;
   #phase: Phase = "idle";
   #sampleRate: InputSampleRate = 16_000;
@@ -120,12 +122,13 @@ export class Conversation {
     }
     if (!this.#replyStarted) {
       this.#replyStarted = true;
+      this.#compressor.reset();
       clearTimeout(this.#replyTimer);
       const delayMs = Math.round(performance.now() - this.#stoppedAt);
       this.#options.log(`first sound ${delayMs} ms after the button was released`);
       this.#options.toy.sendMessage({ type: "reply_start", sampleRate: OUTPUT_SAMPLE_RATE });
     }
-    this.#pacer.push(pcm);
+    this.#pacer.push(this.#compressor.process(pcm));
   }
 
   #onReplyEnd(): void {

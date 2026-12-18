@@ -10,15 +10,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "led_strip.h"
-#include "echo_test.h"
 #include "voice_client.h"
 #include "wifi.h"
 
 #define BUTTON_POLL_MS 10
 // Contacts bounce for a few ms, so a new state counts only after it holds this long
 #define BUTTON_DEBOUNCE_MS 30
-// 1 checks the microphone: the button records and plays back instead of talking to the server
-#define ECHO_TEST 1
 
 static const char *TAG = "balakun";
 
@@ -97,28 +94,13 @@ static color_t choose_color(voice_state_t state, bool pressed)
     }
 }
 
-static color_t choose_echo_color(void)
-{
-    if (echo_test_is_recording()) {
-        return COLOR_BLUE;
-    }
-    if (echo_test_is_playing()) {
-        return COLOR_GREEN;
-    }
-    return COLOR_OFF;
-}
-
 // Entry point of the firmware, like main() in a regular program
 void app_main(void)
 {
     led_strip_handle_t led = create_led();
     init_button();
     wifi_start();
-#if ECHO_TEST
-    echo_test_start();
-#else
     voice_client_start();
-#endif
     ESP_LOGI(TAG, "Ready: hold the BOOT button");
 
     bool pressed = false;
@@ -129,7 +111,7 @@ void app_main(void)
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(BUTTON_POLL_MS));
 
-        const color_t color = ECHO_TEST ? choose_echo_color() : choose_color(voice_client_state(), pressed);
+        const color_t color = choose_color(voice_client_state(), pressed);
         if (memcmp(&color, &shown, sizeof(color)) != 0) {
             show_color(led, color);
             shown = color;
@@ -150,19 +132,11 @@ void app_main(void)
 
         if (pressed) {
             pressed_at_us = esp_timer_get_time();
-#if ECHO_TEST
-            echo_test_press();
-#else
             voice_client_press();
-#endif
             ESP_LOGI(TAG, "Button pressed");
         } else {
             const int64_t held_ms = (esp_timer_get_time() - pressed_at_us) / 1000;
-#if ECHO_TEST
-            echo_test_release();
-#else
             voice_client_release();
-#endif
             ESP_LOGI(TAG, "Button released after %" PRId64 " ms", held_ms);
         }
     }
