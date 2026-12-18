@@ -10,16 +10,15 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "led_strip.h"
-#include "speaker.h"
-#include "test_phrase.h"
+#include "echo_test.h"
 #include "voice_client.h"
 #include "wifi.h"
 
 #define BUTTON_POLL_MS 10
 // Contacts bounce for a few ms, so a new state counts only after it holds this long
 #define BUTTON_DEBOUNCE_MS 30
-// The speaker's power rating is unknown: start quiet and raise step by step
-#define SPEAKER_VOLUME_PERCENT 100
+// 1 checks the microphone: the button records and plays back instead of talking to the server
+#define ECHO_TEST 1
 
 static const char *TAG = "balakun";
 
@@ -98,18 +97,15 @@ static color_t choose_color(voice_state_t state, bool pressed)
     }
 }
 
-// Checks the amplifier and the speaker once at startup
-static void play_test_phrase(void)
+static color_t choose_echo_color(void)
 {
-    esp_err_t err = speaker_init();
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG, "Playing the test phrase at %d%% volume", SPEAKER_VOLUME_PERCENT);
-        const size_t count = (size_t)(test_phrase_end - test_phrase_start) / sizeof(int16_t);
-        err = speaker_play((const int16_t *)test_phrase_start, count, SPEAKER_VOLUME_PERCENT);
+    if (echo_test_is_recording()) {
+        return COLOR_BLUE;
     }
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Speaker failed: %s", esp_err_to_name(err));
+    if (echo_test_is_playing()) {
+        return COLOR_GREEN;
     }
+    return COLOR_OFF;
 }
 
 // Entry point of the firmware, like main() in a regular program
@@ -117,9 +113,12 @@ void app_main(void)
 {
     led_strip_handle_t led = create_led();
     init_button();
-    play_test_phrase();
     wifi_start();
+#if ECHO_TEST
+    echo_test_start();
+#else
     voice_client_start();
+#endif
     ESP_LOGI(TAG, "Ready: hold the BOOT button");
 
     bool pressed = false;
@@ -130,7 +129,7 @@ void app_main(void)
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(BUTTON_POLL_MS));
 
-        const color_t color = choose_color(voice_client_state(), pressed);
+        const color_t color = ECHO_TEST ? choose_echo_color() : choose_color(voice_client_state(), pressed);
         if (memcmp(&color, &shown, sizeof(color)) != 0) {
             show_color(led, color);
             shown = color;
@@ -151,11 +150,19 @@ void app_main(void)
 
         if (pressed) {
             pressed_at_us = esp_timer_get_time();
+#if ECHO_TEST
+            echo_test_press();
+#else
             voice_client_press();
+#endif
             ESP_LOGI(TAG, "Button pressed");
         } else {
             const int64_t held_ms = (esp_timer_get_time() - pressed_at_us) / 1000;
+#if ECHO_TEST
+            echo_test_release();
+#else
             voice_client_release();
+#endif
             ESP_LOGI(TAG, "Button released after %" PRId64 " ms", held_ms);
         }
     }
